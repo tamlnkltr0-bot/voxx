@@ -51,6 +51,16 @@
                 android:value="System-wide audio dynamics processing (dialogue enhancement) that must stay attached to the output mix while other apps play media." />
         </service>
 
+        <!-- Holds notification access so MediaSessionManager can report the audio-owning app. -->
+        <service
+            android:name=".MediaListener"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

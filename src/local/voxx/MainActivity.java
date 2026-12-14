@@ -112,6 +112,7 @@ public class MainActivity extends Activity {
         makeAction(settings, "Check TV box settings",
                 () -> setup.setText(SetupCheck.run(this)));
         makeAction(settings, "Enable App Detection", this::openUsageAccess);
+        makeAction(settings, "Allow media access", this::openNotificationAccess);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
@@ -372,7 +373,7 @@ public class MainActivity extends Activity {
     }
 
     private String currentApp() {
-        return VoxxService.instance != null ? VoxxService.instance.foregroundPackage() : null;
+        return VoxxService.instance != null ? VoxxService.instance.effectivePackage() : null;
     }
 
     private void refresh() {
@@ -403,6 +404,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Opens the notification access screen, needed to see which app owns the audio. */
+    private void openNotificationAccess() {
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Notification access settings not found on this device",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     /** Shows whether detection is permitted and which app is currently in front. */
     private void refreshAppDetection() {
         if (!VoxxService.hasUsageAccess(this)) {
@@ -410,11 +421,15 @@ public class MainActivity extends Activity {
             appDetect.setText("Usage Access not granted.\nUse \"Enable App Detection\".");
             return;
         }
-        String pkg = VoxxService.instance != null
+        String fg = VoxxService.instance != null
                 ? VoxxService.instance.foregroundPackage() : null;
+        String playing = VoxxService.instance != null
+                ? VoxxService.instance.playingPackage() : null;
         appDetect.setTextColor(GREEN);
-        appDetect.setText(pkg == null ? "Waiting for a foreground app\u2026"
-                : appLabel(pkg) + "\n" + pkg);
+        String playingText = !VoxxService.hasNotificationAccess(this)
+                ? "grant media access" : playing == null ? "\u2014" : appLabel(playing);
+        appDetect.setText("Foreground: " + (fg == null ? "\u2014" : appLabel(fg))
+                + "\nPlaying: " + playingText);
     }
 
     private String appLabel(String pkg) {

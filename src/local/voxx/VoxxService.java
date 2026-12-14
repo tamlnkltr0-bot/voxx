@@ -7,18 +7,24 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
 import android.util.Log;
+
+import java.util.List;
 
 /**
  * Foreground service that keeps the global DynamicsProcessing effect alive.
@@ -44,6 +50,7 @@ public class VoxxService extends Service {
     private boolean devicesPrimed; // first callback just lists existing devices
     private int failStreak;        // consecutive failed re-attach attempts (drives backoff)
     private volatile String foregroundPackage; // last non-VOXX app brought to the foreground
+    private volatile String playingPackage;    // app currently producing audio, if any
     private AppProfiles profiles;
     private float appGain;    // per-app compensation currently applied to the DSP
     private float rampTarget; // where the ramp is heading
@@ -76,6 +83,7 @@ public class VoxxService extends Service {
                 String fg = detectForeground();
                 if (fg != null) foregroundPackage = fg;
             }
+            detectAudioOwner();
             syncAppGain();
             handler.postDelayed(this, 1000);
         }
@@ -172,6 +180,12 @@ public class VoxxService extends Service {
                 Process.myUid(), c.getPackageName()) == AppOpsManager.MODE_ALLOWED;
     }
 
+    /** True when the user has granted VOXX notification access (needed to see media sessions). */
+    static boolean hasNotificationAccess(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        return nm.isNotificationListenerAccessGranted(new ComponentName(c, MediaListener.class));
+    }
+
     /** Most recent app other than VOXX that came to the foreground, or null. */
     private String detectForeground() {
         UsageStatsManager usm = getSystemService(UsageStatsManager.class);
@@ -190,9 +204,53 @@ public class VoxxService extends Service {
         return last;
     }
 
+    /**
+     * Tracks the app actually producing audio from its media session, since background playback
+     * (e.g. a media app behind the launcher) never changes the foreground package. Needs
+     * notification access, granted to MediaListener by the user.
+     */
+    private void detectAudioOwner() {
+        MediaSessionManager msm = getSystemService(MediaSessionManager.class);
+        List<MediaController> sessions;
+        try {
+            sessions = msm.getActiveSessions(new ComponentName(this, MediaListener.class));
+        } catch (SecurityException e) {
+            playingPackage = null; // notification access not granted
+            return;
+        }
+        String found = null;
+        String fgFound = null;
+        for (MediaController c : sessions) {
+            PlaybackState st = c.getPlaybackState();
+            if (st == null) continue;
+            int state = st.getState();
+            if (state != PlaybackState.STATE_PLAYING && state != PlaybackState.STATE_BUFFERING) continue;
+            String pkg = c.getPackageName();
+            if (getPackageName().equals(pkg)) continue;
+            if (pkg.equals(foregroundPackage)) fgFound = pkg; // prefer the app in front
+            else if (found == null) found = pkg;
+        }
+        found = fgFound != null ? fgFound : found;
+        if (found != null && !found.equals(playingPackage)) Log.i(DspEngine.TAG, "audio owner: " + found);
+        playingPackage = found;
+    }
+
+    /** Package the gain profile should follow: the audio owner, else the foreground app. */
+    String effectivePackage() {
+        String fg = foregroundPackage;
+        if (playingPackage == null) return fg;
+        if (fg != null && fg.equals(playingPackage)) return fg;
+        return playingPackage;
+    }
+
     /** Package name shown as the current foreground app, or null until one is seen. */
     String foregroundPackage() {
         return foregroundPackage;
+    }
+
+    /** Package currently producing audio, or null. */
+    String playingPackage() {
+        return playingPackage;
     }
 
     AppProfiles profiles() {
@@ -202,7 +260,7 @@ public class VoxxService extends Service {
     /** Matches the live DSP gain to the foreground app's profile, ramping to avoid jumps. */
     private void syncAppGain() {
         float target = profiles != null && profiles.enabled
-                ? profiles.gainFor(foregroundPackage) : 0f;
+                ? profiles.gainFor(effectivePackage()) : 0f;
         if (target == rampTarget) return;
         rampTarget = target;
         handler.removeCallbacks(rampStep);
@@ -217,7 +275,7 @@ public class VoxxService extends Service {
             if (Math.abs(diff) <= 0.5f) {
                 appGain = rampTarget;
                 engine.setAppGain(appGain);
-                Log.i(DspEngine.TAG, "app gain " + appGain + " dB for " + foregroundPackage);
+                Log.i(DspEngine.TAG, "app gain " + appGain + " dB for " + effectivePackage());
             } else {
                 appGain += Math.signum(diff) * 0.5f;
                 engine.setAppGain(appGain);
