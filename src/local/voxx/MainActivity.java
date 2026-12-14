@@ -428,8 +428,11 @@ public class MainActivity extends Activity {
         appDetect.setTextColor(GREEN);
         String playingText = !VoxxService.hasNotificationAccess(this)
                 ? "grant media access" : playing == null ? "\u2014" : appLabel(playing);
+        String announced = VoxxService.instance != null
+                ? VoxxService.instance.announcedPackage() : null;
         appDetect.setText("Foreground: " + (fg == null ? "\u2014" : appLabel(fg))
-                + "\nPlaying: " + playingText);
+                + "\nPlaying: " + playingText
+                + "\nEffect: " + (announced == null ? "global mix" : appLabel(announced)));
     }
 
     private String appLabel(String pkg) {

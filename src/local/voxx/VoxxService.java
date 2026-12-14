@@ -7,13 +7,16 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.audiofx.AudioEffect;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
@@ -51,6 +54,8 @@ public class VoxxService extends Service {
     private int failStreak;        // consecutive failed re-attach attempts (drives backoff)
     private volatile String foregroundPackage; // last non-VOXX app brought to the foreground
     private volatile String playingPackage;    // app currently producing audio, if any
+    private int announcedSession;              // audio session announced by a player (0 = none)
+    private String announcedPackage;           // package that announced the session
     private AppProfiles profiles;
     private float appGain;    // per-app compensation currently applied to the DSP
     private float rampTarget; // where the ramp is heading
@@ -63,7 +68,7 @@ public class VoxxService extends Service {
             if (!attached || !control) {
                 Log.w(DspEngine.TAG, "watchdog: re-attaching (attached=" + attached
                         + ", control=" + control + ", failStreak=" + failStreak + ")");
-                engine.start(params);
+                engine.start(params, announcedSession);
                 // If it still isn't healthy, back off instead of re-creating again in 15 s.
                 failStreak = engine.isAttached() && engine.hasControl()
                         ? 0 : Math.min(failStreak + 1, MAX_WATCHDOG_SHIFT);
@@ -89,6 +94,31 @@ public class VoxxService extends Service {
         }
     };
 
+    // Players that support third-party effects announce their audio session; attaching to it
+    // puts the effect on the same output thread as that app's audio (HDMI included).
+    private final BroadcastReceiver effectReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            int session = intent.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, 0);
+            String pkg = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME);
+            boolean open = AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION.equals(
+                    intent.getAction());
+            Log.i(DspEngine.TAG, (open ? "open" : "close") + " session " + session
+                    + " from " + pkg);
+            if (open && session != 0) {
+                announcedSession = session;
+                announcedPackage = pkg;
+                engine.start(params, session);
+                syncAppGain();
+            } else if (!open && session == announcedSession) {
+                announcedSession = 0;
+                announcedPackage = null;
+                engine.start(params);
+                syncAppGain();
+            }
+        }
+    };
+
     // Output routing changes can drop global effects; re-attach shortly afterwards.
     private final AudioDeviceCallback deviceCallback = new AudioDeviceCallback() {
         @Override
@@ -106,7 +136,7 @@ public class VoxxService extends Service {
         }
     };
 
-    private final Runnable restart = () -> engine.start(params);
+    private final Runnable restart = () -> engine.start(params, announcedSession);
 
     static void send(Context c, Intent extras) {
         Intent i = new Intent(c, VoxxService.class);
@@ -140,6 +170,14 @@ public class VoxxService extends Service {
 
         engine.start(params);
         audio.registerAudioDeviceCallback(deviceCallback, handler);
+        IntentFilter fx = new IntentFilter();
+        fx.addAction(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION);
+        fx.addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(effectReceiver, fx, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(effectReceiver, fx);
+        }
         handler.postDelayed(watchdog, WATCHDOG_MS);
         handler.postDelayed(appWatch, 1000);
     }
@@ -153,11 +191,15 @@ public class VoxxService extends Service {
                 if (intent.hasExtra(key)) params.set(key, intent.getFloatExtra(key, 0f));
             }
             params.save(this);
-            if (intent.getBooleanExtra(EXTRA_RESTART, false)) engine.start(params);
+            if (intent.getBooleanExtra(EXTRA_RESTART, false)) engine.start(params, announcedSession);
             else engine.apply(params);
             if (intent.hasExtra("app_profiles")) {
                 profiles = AppProfiles.load(this);
                 syncAppGain();
+            }
+            // Experimental: attach to a specific audio session (0 = global mix).
+            if (intent.hasExtra("session")) {
+                engine.start(params, intent.getIntExtra("session", 0));
             }
         }
         Log.i(DspEngine.TAG, "status: " + engine.status() + " | " + params);
@@ -253,14 +295,24 @@ public class VoxxService extends Service {
         return playingPackage;
     }
 
+    /** Package that announced its audio session for effect processing, or null. */
+    String announcedPackage() {
+        return announcedPackage;
+    }
+
     AppProfiles profiles() {
         return profiles;
+    }
+
+    /** Package whose profile is currently driving the gain: an announced player wins. */
+    private String profilePackage() {
+        return announcedPackage != null ? announcedPackage : effectivePackage();
     }
 
     /** Matches the live DSP gain to the foreground app's profile, ramping to avoid jumps. */
     private void syncAppGain() {
         float target = profiles != null && profiles.enabled
-                ? profiles.gainFor(effectivePackage()) : 0f;
+                ? profiles.gainFor(profilePackage()) : 0f;
         if (target == rampTarget) return;
         rampTarget = target;
         handler.removeCallbacks(rampStep);
@@ -275,7 +327,7 @@ public class VoxxService extends Service {
             if (Math.abs(diff) <= 0.5f) {
                 appGain = rampTarget;
                 engine.setAppGain(appGain);
-                Log.i(DspEngine.TAG, "app gain " + appGain + " dB for " + effectivePackage());
+                Log.i(DspEngine.TAG, "app gain " + appGain + " dB for " + profilePackage());
             } else {
                 appGain += Math.signum(diff) * 0.5f;
                 engine.setAppGain(appGain);
@@ -296,6 +348,7 @@ public class VoxxService extends Service {
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         audio.unregisterAudioDeviceCallback(deviceCallback);
+        unregisterReceiver(effectReceiver);
         engine.release();
         instance = null;
         super.onDestroy();

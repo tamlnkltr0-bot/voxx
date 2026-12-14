@@ -44,6 +44,11 @@ final class DspEngine {
 
     /** (Re)creates the effect on the global mix and applies the given parameters. */
     void start(Params p) {
+        start(p, 0);
+    }
+
+    /** (Re)creates the effect on a specific audio session (0 = the global output mix). */
+    void start(Params p, int session) {
         release();
         try {
             DynamicsProcessing.Config cfg = new DynamicsProcessing.Config.Builder(
@@ -54,7 +59,7 @@ final class DspEngine {
                     true)
                     .setPreferredFrameDuration(10f)
                     .build();
-            dp = new DynamicsProcessing(Integer.MAX_VALUE, 0, cfg);
+            dp = new DynamicsProcessing(Integer.MAX_VALUE, session, cfg);
             dp.setControlStatusListener((effect, controlGranted) ->
                     Log.i(TAG, "control status: " + controlGranted));
             apply(p);
