@@ -1,6 +1,7 @@
 package local.voxx;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -12,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -21,6 +23,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.Locale;
 
@@ -31,7 +34,8 @@ import java.util.Locale;
  * right. Every setting is a focusable row: left/right changes it, OK advances it.
  */
 public class MainActivity extends Activity {
-    private static final int ID_POWER = 0, ID_PRESET = 1, ID_LIFT = 2, ID_BASS = 3;
+    private static final int ID_POWER = 0, ID_PRESET = 1, ID_LIFT = 2, ID_BASS = 3,
+            ID_APP_PROFILES = 4, ID_APP_GAIN = 5;
 
     // Palette
     private static final int BG_TOP = Color.rgb(10, 16, 29);
@@ -47,8 +51,10 @@ public class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Params params;
+    private AppProfiles profiles;
     private TextView powerVal, presetVal, liftVal, bassVal;
-    private TextView status, setup;
+    private TextView appProfilesVal, appGainVal;
+    private TextView status, setup, appDetect;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -97,12 +103,16 @@ public class MainActivity extends Activity {
         presetVal = makeSetting(settings, ID_PRESET, "Evening strength", true);
         liftVal = makeSetting(settings, ID_LIFT, "Voice boost", true);
         bassVal = makeSetting(settings, ID_BASS, "Bass cut", true);
+        appProfilesVal = makeSetting(settings, ID_APP_PROFILES, "App volume profiles", false);
+        appGainVal = makeSetting(settings, ID_APP_GAIN, "App gain", true);
 
         settings.addView(divider(dp(4), dp(10)));
 
         makeAction(settings, "Re-attach effect", () -> push(true));
         makeAction(settings, "Check TV box settings",
                 () -> setup.setText(SetupCheck.run(this)));
+        makeAction(settings, "Enable App Detection", this::openUsageAccess);
+        makeAction(settings, "Allow media access", this::openNotificationAccess);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
@@ -124,6 +134,13 @@ public class MainActivity extends Activity {
         setup.setTextColor(TEXT_DIM);
         setup.setLineSpacing(dp(4), 1f);
         info.addView(setup);
+
+        info.addView(sectionLabel("APP DETECTION"));
+        appDetect = new TextView(this);
+        appDetect.setTextSize(14);
+        appDetect.setTextColor(TEXT_DIM);
+        appDetect.setLineSpacing(dp(4), 1f);
+        info.addView(appDetect);
 
         // The card is centred when it fits; if the TV viewport is short, it scrolls so no row is
         // ever pushed off-screen (the D-pad scrolls the focused row into view).
@@ -163,9 +180,10 @@ public class MainActivity extends Activity {
         super.onResume();
         params = VoxxService.instance != null
                 ? VoxxService.instance.params() : Params.load(this);
+        profiles = VoxxService.instance != null
+                ? VoxxService.instance.profiles() : AppProfiles.load(this);
         VoxxService.send(this, null);
         refresh();
-        handler.postDelayed(this::refresh, 800);
     }
 
     @Override
@@ -314,6 +332,17 @@ public class MainActivity extends Activity {
             float v = params.bassCut - 3f * dir;
             if (v < -12f || v > 0f) return;
             params.bassCut = v;
+        } else if (id == ID_APP_PROFILES) {
+            profiles.enabled = !profiles.enabled;
+            pushProfiles();
+            return;
+        } else if (id == ID_APP_GAIN) {
+            String pkg = currentApp();
+            float v = profiles.gainFor(pkg) + dir;
+            if (v < AppProfiles.MIN_GAIN || v > AppProfiles.MAX_GAIN) return;
+            profiles.setGain(pkg, v);
+            pushProfiles();
+            return;
         }
         push(false);
     }
@@ -332,7 +361,19 @@ public class MainActivity extends Activity {
         extras.putExtra(VoxxService.EXTRA_RESTART, restart);
         VoxxService.send(this, extras);
         refresh();
-        handler.postDelayed(this::refresh, 800);
+    }
+
+    /** Persists app profiles and asks the service to reload them. */
+    private void pushProfiles() {
+        profiles.save(this);
+        Intent extras = new Intent();
+        extras.putExtra("app_profiles", true);
+        VoxxService.send(this, extras);
+        refresh();
+    }
+
+    private String currentApp() {
+        return VoxxService.instance != null ? VoxxService.instance.effectivePackage() : null;
     }
 
     private void refresh() {
@@ -342,7 +383,64 @@ public class MainActivity extends Activity {
         liftVal.setText(String.format(Locale.US, "\u25c0  +%.1f dB  \u25b6", params.lift));
         bassVal.setText(params.bassCut == 0f ? "\u25c0  Off  \u25b6"
                 : String.format(Locale.US, "\u25c0  %.0f dB  \u25b6", params.bassCut));
+        appProfilesVal.setText(profiles.enabled ? "On" : "Off");
+        String pkg = currentApp();
+        appGainVal.setText(String.format(Locale.US, "\u25c0  %+.1f dB%s  \u25b6",
+                profiles.gainFor(pkg), pkg == null ? " (default)" : ""));
         status.setText(VoxxService.instance != null
                 ? VoxxService.instance.status() : "Service starting\u2026");
+        refreshAppDetection();
+        // Keep the panel live while the activity is in front; onPause drops the pending post.
+        handler.postDelayed(this::refresh, 1000);
+    }
+
+    /** Opens the system Usage Access screen so the user can grant app detection. */
+    private void openUsageAccess() {
+        try {
+            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Usage access settings not found on this device",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Opens the notification access screen, needed to see which app owns the audio. */
+    private void openNotificationAccess() {
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Notification access settings not found on this device",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Shows whether detection is permitted and which app is currently in front. */
+    private void refreshAppDetection() {
+        if (!VoxxService.hasUsageAccess(this)) {
+            appDetect.setTextColor(TEXT_DIM);
+            appDetect.setText("Usage Access not granted.\nUse \"Enable App Detection\".");
+            return;
+        }
+        String fg = VoxxService.instance != null
+                ? VoxxService.instance.foregroundPackage() : null;
+        String playing = VoxxService.instance != null
+                ? VoxxService.instance.playingPackage() : null;
+        appDetect.setTextColor(GREEN);
+        String playingText = !VoxxService.hasNotificationAccess(this)
+                ? "grant media access" : playing == null ? "\u2014" : appLabel(playing);
+        String announced = VoxxService.instance != null
+                ? VoxxService.instance.announcedPackage() : null;
+        appDetect.setText("Foreground: " + (fg == null ? "\u2014" : appLabel(fg))
+                + "\nPlaying: " + playingText
+                + "\nEffect: " + (announced == null ? "global mix" : appLabel(announced)));
+    }
+
+    private String appLabel(String pkg) {
+        PackageManager pm = getPackageManager();
+        try {
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return pkg;
+        }
     }
 }

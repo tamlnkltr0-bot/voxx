@@ -23,6 +23,8 @@ final class DspEngine {
 
     private DynamicsProcessing dp;
     private String status = "Not started";
+    private float baseGain; // input gain from Params
+    private float appGain;  // per-app compensation added on top
 
     String status() {
         return status;
@@ -42,6 +44,11 @@ final class DspEngine {
 
     /** (Re)creates the effect on the global mix and applies the given parameters. */
     void start(Params p) {
+        start(p, 0);
+    }
+
+    /** (Re)creates the effect on a specific audio session (0 = the global output mix). */
+    void start(Params p, int session) {
         release();
         try {
             DynamicsProcessing.Config cfg = new DynamicsProcessing.Config.Builder(
@@ -52,7 +59,7 @@ final class DspEngine {
                     true)
                     .setPreferredFrameDuration(10f)
                     .build();
-            dp = new DynamicsProcessing(Integer.MAX_VALUE, 0, cfg);
+            dp = new DynamicsProcessing(Integer.MAX_VALUE, session, cfg);
             dp.setControlStatusListener((effect, controlGranted) ->
                     Log.i(TAG, "control status: " + controlGranted));
             apply(p);
@@ -68,7 +75,8 @@ final class DspEngine {
     void apply(Params p) {
         if (dp == null) return;
         try {
-            dp.setInputGainAllChannelsTo(p.inputGain);
+            baseGain = p.inputGain;
+            dp.setInputGainAllChannelsTo(baseGain + appGain);
 
             Eq eq = new Eq(true, true, EQ_CUTOFFS.length);
             float[] eqGain = {
@@ -107,6 +115,20 @@ final class DspEngine {
                                 float threshold, float makeup) {
         return new MbcBand(true, cutoff, attack, release, ratio, threshold,
                 6f /* knee */, -90f /* gate off */, 1f /* no expander */, 0f, makeup);
+    }
+
+    /**
+     * Live per-app compensation, added to the configured input gain. No effect re-attach is
+     * needed: setInputGainAllChannelsTo is a runtime setter on the attached effect.
+     */
+    void setAppGain(float db) {
+        appGain = db;
+        if (dp == null) return;
+        try {
+            dp.setInputGainAllChannelsTo(baseGain + appGain);
+        } catch (Throwable t) {
+            Log.e(TAG, "setAppGain failed", t);
+        }
     }
 
     void release() {
