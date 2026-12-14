@@ -34,7 +34,8 @@ import java.util.Locale;
  * right. Every setting is a focusable row: left/right changes it, OK advances it.
  */
 public class MainActivity extends Activity {
-    private static final int ID_POWER = 0, ID_PRESET = 1, ID_LIFT = 2, ID_BASS = 3;
+    private static final int ID_POWER = 0, ID_PRESET = 1, ID_LIFT = 2, ID_BASS = 3,
+            ID_APP_PROFILES = 4, ID_APP_GAIN = 5;
 
     // Palette
     private static final int BG_TOP = Color.rgb(10, 16, 29);
@@ -50,7 +51,9 @@ public class MainActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Params params;
+    private AppProfiles profiles;
     private TextView powerVal, presetVal, liftVal, bassVal;
+    private TextView appProfilesVal, appGainVal;
     private TextView status, setup, appDetect;
 
     @Override
@@ -100,6 +103,8 @@ public class MainActivity extends Activity {
         presetVal = makeSetting(settings, ID_PRESET, "Evening strength", true);
         liftVal = makeSetting(settings, ID_LIFT, "Voice boost", true);
         bassVal = makeSetting(settings, ID_BASS, "Bass cut", true);
+        appProfilesVal = makeSetting(settings, ID_APP_PROFILES, "App volume profiles", false);
+        appGainVal = makeSetting(settings, ID_APP_GAIN, "App gain", true);
 
         settings.addView(divider(dp(4), dp(10)));
 
@@ -174,9 +179,10 @@ public class MainActivity extends Activity {
         super.onResume();
         params = VoxxService.instance != null
                 ? VoxxService.instance.params() : Params.load(this);
+        profiles = VoxxService.instance != null
+                ? VoxxService.instance.profiles() : AppProfiles.load(this);
         VoxxService.send(this, null);
         refresh();
-        handler.postDelayed(this::refresh, 1000);
     }
 
     @Override
@@ -325,6 +331,17 @@ public class MainActivity extends Activity {
             float v = params.bassCut - 3f * dir;
             if (v < -12f || v > 0f) return;
             params.bassCut = v;
+        } else if (id == ID_APP_PROFILES) {
+            profiles.enabled = !profiles.enabled;
+            pushProfiles();
+            return;
+        } else if (id == ID_APP_GAIN) {
+            String pkg = currentApp();
+            float v = profiles.gainFor(pkg) + dir;
+            if (v < AppProfiles.MIN_GAIN || v > AppProfiles.MAX_GAIN) return;
+            profiles.setGain(pkg, v);
+            pushProfiles();
+            return;
         }
         push(false);
     }
@@ -343,7 +360,19 @@ public class MainActivity extends Activity {
         extras.putExtra(VoxxService.EXTRA_RESTART, restart);
         VoxxService.send(this, extras);
         refresh();
-        handler.postDelayed(this::refresh, 1000);
+    }
+
+    /** Persists app profiles and asks the service to reload them. */
+    private void pushProfiles() {
+        profiles.save(this);
+        Intent extras = new Intent();
+        extras.putExtra("app_profiles", true);
+        VoxxService.send(this, extras);
+        refresh();
+    }
+
+    private String currentApp() {
+        return VoxxService.instance != null ? VoxxService.instance.foregroundPackage() : null;
     }
 
     private void refresh() {
@@ -353,9 +382,15 @@ public class MainActivity extends Activity {
         liftVal.setText(String.format(Locale.US, "\u25c0  +%.1f dB  \u25b6", params.lift));
         bassVal.setText(params.bassCut == 0f ? "\u25c0  Off  \u25b6"
                 : String.format(Locale.US, "\u25c0  %.0f dB  \u25b6", params.bassCut));
+        appProfilesVal.setText(profiles.enabled ? "On" : "Off");
+        String pkg = currentApp();
+        appGainVal.setText(String.format(Locale.US, "\u25c0  %+.1f dB%s  \u25b6",
+                profiles.gainFor(pkg), pkg == null ? " (default)" : ""));
         status.setText(VoxxService.instance != null
                 ? VoxxService.instance.status() : "Service starting\u2026");
         refreshAppDetection();
+        // Keep the panel live while the activity is in front; onPause drops the pending post.
+        handler.postDelayed(this::refresh, 1000);
     }
 
     /** Opens the system Usage Access screen so the user can grant app detection. */

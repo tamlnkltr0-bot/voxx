@@ -44,6 +44,9 @@ public class VoxxService extends Service {
     private boolean devicesPrimed; // first callback just lists existing devices
     private int failStreak;        // consecutive failed re-attach attempts (drives backoff)
     private volatile String foregroundPackage; // last non-VOXX app brought to the foreground
+    private AppProfiles profiles;
+    private float appGain;    // per-app compensation currently applied to the DSP
+    private float rampTarget; // where the ramp is heading
 
     private final Runnable watchdog = new Runnable() {
         @Override
@@ -73,6 +76,7 @@ public class VoxxService extends Service {
                 String fg = detectForeground();
                 if (fg != null) foregroundPackage = fg;
             }
+            syncAppGain();
             handler.postDelayed(this, 1000);
         }
     };
@@ -107,6 +111,7 @@ public class VoxxService extends Service {
         super.onCreate();
         instance = this;
         params = Params.load(this);
+        profiles = AppProfiles.load(this);
         audio = getSystemService(AudioManager.class);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(
@@ -142,6 +147,10 @@ public class VoxxService extends Service {
             params.save(this);
             if (intent.getBooleanExtra(EXTRA_RESTART, false)) engine.start(params);
             else engine.apply(params);
+            if (intent.hasExtra("app_profiles")) {
+                profiles = AppProfiles.load(this);
+                syncAppGain();
+            }
         }
         Log.i(DspEngine.TAG, "status: " + engine.status() + " | " + params);
         return START_STICKY;
@@ -185,6 +194,37 @@ public class VoxxService extends Service {
     String foregroundPackage() {
         return foregroundPackage;
     }
+
+    AppProfiles profiles() {
+        return profiles;
+    }
+
+    /** Matches the live DSP gain to the foreground app's profile, ramping to avoid jumps. */
+    private void syncAppGain() {
+        float target = profiles != null && profiles.enabled
+                ? profiles.gainFor(foregroundPackage) : 0f;
+        if (target == rampTarget) return;
+        rampTarget = target;
+        handler.removeCallbacks(rampStep);
+        handler.post(rampStep);
+    }
+
+    // 0.5 dB every 40 ms (~12 dB/s): follows app switches quickly but without an audible jump.
+    private final Runnable rampStep = new Runnable() {
+        @Override
+        public void run() {
+            float diff = rampTarget - appGain;
+            if (Math.abs(diff) <= 0.5f) {
+                appGain = rampTarget;
+                engine.setAppGain(appGain);
+                Log.i(DspEngine.TAG, "app gain " + appGain + " dB for " + foregroundPackage);
+            } else {
+                appGain += Math.signum(diff) * 0.5f;
+                engine.setAppGain(appGain);
+                handler.postDelayed(this, 40);
+            }
+        }
+    };
 
     String status() {
         String s = engine.status();
