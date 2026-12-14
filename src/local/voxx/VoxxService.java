@@ -69,6 +69,15 @@ public class VoxxService extends Service {
                 Log.w(DspEngine.TAG, "watchdog: re-attaching (attached=" + attached
                         + ", control=" + control + ", failStreak=" + failStreak + ")");
                 engine.start(params, announcedSession);
+                // A player's announced session dies when it recreates its audio sink; fall back
+                // to the global mix rather than retrying a session that no longer exists.
+                if (announcedSession != 0 && (!engine.isAttached() || !engine.hasControl())) {
+                    Log.w(DspEngine.TAG, "announced session " + announcedSession
+                            + " lost; falling back to global mix");
+                    announcedSession = 0;
+                    announcedPackage = null;
+                    engine.start(params);
+                }
                 // If it still isn't healthy, back off instead of re-creating again in 15 s.
                 failStreak = engine.isAttached() && engine.hasControl()
                         ? 0 : Math.min(failStreak + 1, MAX_WATCHDOG_SHIFT);
