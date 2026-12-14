@@ -1,9 +1,12 @@
 package local.voxx;
 
+import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -14,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Process;
 import android.util.Log;
 
 /**
@@ -39,6 +43,7 @@ public class VoxxService extends Service {
     private AudioManager audio;
     private boolean devicesPrimed; // first callback just lists existing devices
     private int failStreak;        // consecutive failed re-attach attempts (drives backoff)
+    private volatile String foregroundPackage; // last non-VOXX app brought to the foreground
 
     private final Runnable watchdog = new Runnable() {
         @Override
@@ -56,6 +61,19 @@ public class VoxxService extends Service {
                 failStreak = 0;
             }
             handler.postDelayed(this, WATCHDOG_MS << failStreak);
+        }
+    };
+
+    // App detection: polls recent usage events for the last foreground app. Only meaningful
+    // once the user grants Usage Access (Settings > Apps > Special access > Usage access).
+    private final Runnable appWatch = new Runnable() {
+        @Override
+        public void run() {
+            if (hasUsageAccess(VoxxService.this)) {
+                String fg = detectForeground();
+                if (fg != null) foregroundPackage = fg;
+            }
+            handler.postDelayed(this, 1000);
         }
     };
 
@@ -110,6 +128,7 @@ public class VoxxService extends Service {
         engine.start(params);
         audio.registerAudioDeviceCallback(deviceCallback, handler);
         handler.postDelayed(watchdog, WATCHDOG_MS);
+        handler.postDelayed(appWatch, 1000);
     }
 
     @Override
@@ -135,6 +154,36 @@ public class VoxxService extends Service {
 
     Params params() {
         return params;
+    }
+
+    /** True when the user has granted Usage Access to VOXX. */
+    static boolean hasUsageAccess(Context c) {
+        AppOpsManager ops = c.getSystemService(AppOpsManager.class);
+        return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(), c.getPackageName()) == AppOpsManager.MODE_ALLOWED;
+    }
+
+    /** Most recent app other than VOXX that came to the foreground, or null. */
+    private String detectForeground() {
+        UsageStatsManager usm = getSystemService(UsageStatsManager.class);
+        long now = System.currentTimeMillis();
+        UsageEvents events = usm.queryEvents(now - 60_000, now);
+        if (events == null) return null;
+        UsageEvents.Event e = new UsageEvents.Event();
+        String last = null;
+        while (events.getNextEvent(e)) {
+            // MOVE_TO_FOREGROUND (1) is ACTIVITY_RESUMED on API 29+.
+            if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND
+                    && !getPackageName().equals(e.getPackageName())) {
+                last = e.getPackageName();
+            }
+        }
+        return last;
+    }
+
+    /** Package name shown as the current foreground app, or null until one is seen. */
+    String foregroundPackage() {
+        return foregroundPackage;
     }
 
     String status() {

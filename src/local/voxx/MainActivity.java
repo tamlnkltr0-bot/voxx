@@ -1,6 +1,7 @@
 package local.voxx;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -12,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -21,6 +23,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.Locale;
 
@@ -48,7 +51,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Params params;
     private TextView powerVal, presetVal, liftVal, bassVal;
-    private TextView status, setup;
+    private TextView status, setup, appDetect;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -103,6 +106,7 @@ public class MainActivity extends Activity {
         makeAction(settings, "Re-attach effect", () -> push(true));
         makeAction(settings, "Check TV box settings",
                 () -> setup.setText(SetupCheck.run(this)));
+        makeAction(settings, "Enable App Detection", this::openUsageAccess);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
@@ -124,6 +128,13 @@ public class MainActivity extends Activity {
         setup.setTextColor(TEXT_DIM);
         setup.setLineSpacing(dp(4), 1f);
         info.addView(setup);
+
+        info.addView(sectionLabel("APP DETECTION"));
+        appDetect = new TextView(this);
+        appDetect.setTextSize(14);
+        appDetect.setTextColor(TEXT_DIM);
+        appDetect.setLineSpacing(dp(4), 1f);
+        info.addView(appDetect);
 
         // The card is centred when it fits; if the TV viewport is short, it scrolls so no row is
         // ever pushed off-screen (the D-pad scrolls the focused row into view).
@@ -165,7 +176,7 @@ public class MainActivity extends Activity {
                 ? VoxxService.instance.params() : Params.load(this);
         VoxxService.send(this, null);
         refresh();
-        handler.postDelayed(this::refresh, 800);
+        handler.postDelayed(this::refresh, 1000);
     }
 
     @Override
@@ -332,7 +343,7 @@ public class MainActivity extends Activity {
         extras.putExtra(VoxxService.EXTRA_RESTART, restart);
         VoxxService.send(this, extras);
         refresh();
-        handler.postDelayed(this::refresh, 800);
+        handler.postDelayed(this::refresh, 1000);
     }
 
     private void refresh() {
@@ -344,5 +355,39 @@ public class MainActivity extends Activity {
                 : String.format(Locale.US, "\u25c0  %.0f dB  \u25b6", params.bassCut));
         status.setText(VoxxService.instance != null
                 ? VoxxService.instance.status() : "Service starting\u2026");
+        refreshAppDetection();
+    }
+
+    /** Opens the system Usage Access screen so the user can grant app detection. */
+    private void openUsageAccess() {
+        try {
+            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Usage access settings not found on this device",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Shows whether detection is permitted and which app is currently in front. */
+    private void refreshAppDetection() {
+        if (!VoxxService.hasUsageAccess(this)) {
+            appDetect.setTextColor(TEXT_DIM);
+            appDetect.setText("Usage Access not granted.\nUse \"Enable App Detection\".");
+            return;
+        }
+        String pkg = VoxxService.instance != null
+                ? VoxxService.instance.foregroundPackage() : null;
+        appDetect.setTextColor(GREEN);
+        appDetect.setText(pkg == null ? "Waiting for a foreground app\u2026"
+                : appLabel(pkg) + "\n" + pkg);
+    }
+
+    private String appLabel(String pkg) {
+        PackageManager pm = getPackageManager();
+        try {
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return pkg;
+        }
     }
 }
