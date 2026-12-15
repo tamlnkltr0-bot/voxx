@@ -148,6 +148,9 @@ it stops at either end of the range.
 | Evening strength | Light, Medium, Strong, **Max** (default) |
 | Voice boost | 0 to +9 dB (default +2) |
 | Bass cut | 0 to -12 dB (default -3) |
+| App volume profiles | On / Off |
+| Profile app | ◀ All other apps ▶ (cycles through apps that have produced audio) |
+| App gain | -12 to +12 dB for the selected app |
 
 **Check TV box settings** reads the box's audio settings and marks each one ✓ or ⚠. It only
 reads; it never changes anything. Android 12+ hides Google's Dolby settings (volume leveller,
@@ -155,6 +158,35 @@ dialogue enhancer, output format) from apps, so for those it shows where to chec
 
 The defaults were tuned by ear for TV speakers. Use Max for films and Strong or Medium for
 TV shows that are already mixed loud.
+
+### Per-app volume profiles
+
+Apps are mastered at very different levels: one is whisper-quiet, the next is
+blowing your windows out. App volume profiles add a gain offset per app **on top
+of** the normal input gain, so you level each app once and stop riding the TV
+volume.
+
+VOXX follows the app that is actually playing audio, not just the one on
+screen. When a player announces its audio session, the effect attaches to that
+session; if the announced session goes away, it falls back to the global output
+mix.
+
+- **All other apps** is the fallback: it applies to anything without its own
+  entry, and when nothing is detected.
+- The **Profile app** row follows whatever is playing until you change it
+  yourself; after that it stays on your choice for the rest of the visit.
+- The picker only lists apps that have actually produced audio (plus the one
+  playing or already selected), so remote-control-only apps don't clutter it.
+- Values are saved on the device and survive restarts.
+
+Typical use: play something in an app that is too loud, open VOXX (the Profile
+app row will already be on that app), and press ◀ on **App gain** until it
+matches everything else. Do the opposite for an app that is too quiet, and set
+*All other apps* to fix the general level.
+
+Two action rows support this: **Enable App Detection** (usage access) and
+**Allow media access** (notification access). VOXX needs both to know which app
+owns the audio.
 
 ## Troubleshooting
 
@@ -241,43 +273,6 @@ as plain `voxx.apk`. The plain name is what the short "latest" install link poin
 
 On the first build, `build.sh` creates a local signing key, `keystore.jks`. It is git-ignored.
 Keep it: an installed copy can only be updated by an APK signed with the same key.
-
-## Per-app volume profiles
-
-Apps are mastered at very different levels: one is whisper-quiet, the next is
-blowing your windows out. App volume profiles add a gain offset per app **on top
-of** the normal input gain, so you level each app once and stop riding the TV
-volume.
-
-VOXX follows the app that is actually playing audio, not just the one on
-screen. When a player announces its audio session, the effect attaches to that
-session; if the announced session goes away, it falls back to the global output
-mix.
-
-The settings screen has three rows for this:
-
-| Control | Options |
-|---|---|
-| App volume profiles | On / Off (mutes all per-app compensation without losing the values) |
-| Profile app | ◀ All other apps ▶ - cycles through *All other apps* (the default profile) and the apps that have produced audio on this box |
-| App gain | -12 to +12 dB in 1 dB steps, for the selected app or for the default |
-
-- **All other apps** is the fallback: it applies to anything without its own
-  entry, and when nothing is detected.
-- The **Profile app** row follows whatever is playing until you change it
-  yourself; after that it stays on your choice for the rest of the visit.
-- The picker only lists apps that have actually produced audio (plus the one
-  playing or already selected), so remote-control-only apps don't clutter it.
-- Values are saved on the device and survive restarts.
-
-Typical use: play something in an app that is too loud, open VOXX (the Profile
-app row will already be on that app), and press ◀ on **App gain** until it
-matches everything else. Do the opposite for an app that is too quiet, and set
-*All other apps* to fix the general level.
-
-Two action rows support this: **Enable App Detection** (usage access) and
-**Allow media access** (notification access). VOXX needs both to know which app
-owns the audio.
 
 ## License
 
