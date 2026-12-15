@@ -27,7 +27,10 @@ import android.os.Looper;
 import android.os.Process;
 import android.util.Log;
 
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Foreground service that keeps the global DynamicsProcessing effect alive.
@@ -59,6 +62,7 @@ public class VoxxService extends Service {
     private AppProfiles profiles;
     private float appGain;    // per-app compensation currently applied to the DSP
     private float rampTarget; // where the ramp is heading
+    private final Set<String> seenApps = new HashSet<>(); // apps that have produced audio
 
     private final Runnable watchdog = new Runnable() {
         @Override
@@ -99,6 +103,12 @@ public class VoxxService extends Service {
             }
             detectAudioOwner();
             syncAppGain();
+            noteAudioApp(playingPackage);
+            noteAudioApp(announcedPackage);
+            // An app can be the gain target from the foreground alone (no media session).
+            // Only record it while audio is actually playing, so opening a utility with
+            // nothing playing doesn't add it to the profile picker.
+            if (audio.isMusicActive()) noteAudioApp(profilePackage());
             handler.postDelayed(this, 1000);
         }
     };
@@ -159,6 +169,8 @@ public class VoxxService extends Service {
         instance = this;
         params = Params.load(this);
         profiles = AppProfiles.load(this);
+        seenApps.addAll(getSharedPreferences("app_history", MODE_PRIVATE)
+                .getStringSet("seen", Collections.emptySet()));
         audio = getSystemService(AudioManager.class);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(
@@ -316,6 +328,13 @@ public class VoxxService extends Service {
     /** Package whose profile is currently driving the gain: an announced player wins. */
     private String profilePackage() {
         return announcedPackage != null ? announcedPackage : effectivePackage();
+    }
+
+    /** Remembers apps that produced audio, so the profile picker only offers real media apps. */
+    private void noteAudioApp(String pkg) {
+        if (pkg == null || !seenApps.add(pkg)) return;
+        getSharedPreferences("app_history", MODE_PRIVATE).edit()
+                .putStringSet("seen", new HashSet<>(seenApps)).apply();
     }
 
     /** Matches the live DSP gain to the foreground app's profile, ramping to avoid jumps. */
