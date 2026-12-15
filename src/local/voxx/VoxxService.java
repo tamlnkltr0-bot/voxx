@@ -207,14 +207,21 @@ public class VoxxService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && intent.getExtras() != null) {
+            String compBefore = params.compressionKey();
             if (intent.hasExtra("preset")) params.applyPreset(intent.getIntExtra("preset", params.preset));
             if (intent.hasExtra("enabled")) params.enabled = intent.getBooleanExtra("enabled", true);
             for (String key : Params.FLOAT_KEYS) {
                 if (intent.hasExtra(key)) params.set(key, intent.getFloatExtra(key, 0f));
             }
             params.save(this);
-            if (intent.getBooleanExtra(EXTRA_RESTART, false)) engine.start(params, announcedSession);
-            else engine.apply(params);
+            // Some TV firmware ignores compressor updates on an effect that is already running,
+            // so re-create it when the compressor settings changed. App gain alone stays live.
+            boolean compChanged = !params.compressionKey().equals(compBefore);
+            if (intent.getBooleanExtra(EXTRA_RESTART, false) || compChanged) {
+                engine.start(params, announcedSession);
+            } else {
+                engine.apply(params);
+            }
             if (intent.hasExtra("app_profiles")) {
                 profiles = AppProfiles.load(this);
                 syncAppGain();
@@ -345,9 +352,10 @@ public class VoxxService extends Service {
 
     /** Applies an evening-strength preset from the panel without a service round-trip. */
     void applyPresetLive(int p) {
-        params.applyPreset(p);
+        params.switchPreset(p);
         params.save(this);
-        engine.apply(params);
+        // Re-create rather than reconfigure: some TV firmware ignores MBC updates on a live effect.
+        engine.start(params, announcedSession);
     }
 
     /** Package whose profile is currently driving the gain: an announced player wins. */

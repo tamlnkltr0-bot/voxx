@@ -167,6 +167,9 @@ it stops at either end of the range.
 | Profile app | ◀ All other apps ▶ (cycles through apps that have produced audio) |
 | App gain | -12 to +12 dB for the selected app |
 
+Each **Evening strength** preset keeps its own **Voice boost** and **Bass cut**, so switching
+presets restores the values you set for that preset.
+
 **Check TV box settings** reads the box's audio settings and marks each one ✓ or ⚠. It only
 reads; it never changes anything. Android 12+ hides Google's Dolby settings (volume leveller,
 dialogue enhancer, output format) from apps, so for those it shows where to check by hand.
@@ -221,7 +224,7 @@ The panel follows the app that is producing audio and offers:
 | Row | What it does |
 |---|---|
 | App gain | -12 to +12 dB for the playing app, in 0.5 dB steps |
-| Evening strength | Light, Medium, Strong or Max, same as the main screen |
+| Evening strength | Light, Medium, Strong or Max; each preset restores its own Voice boost and Bass cut |
 | App volume profiles | On / Off, to compare with the per-app compensation disabled |
 
 While the panel is open it holds the remote's focus, so the media app's own controls won't
@@ -264,8 +267,8 @@ nothing leaves the device.
 - It can't separate dialogue from music once an app has downmixed to stereo. It evens out
   loudness and lifts the speech frequencies, which helps a lot, but it isn't a true centre
   channel boost.
-- Changing **Evening strength** resets the compressor settings to that preset. Voice boost and
-  Bass cut are kept.
+- Each **Evening strength** preset remembers its own Voice boost and Bass cut. Switching the
+  preset restores that preset's values; the other presets are left as they were.
 
 ## Remote tuning over adb
 

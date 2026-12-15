@@ -13,6 +13,12 @@ final class Params {
     boolean enabled = true;
     int preset = 3;
 
+    // Each preset remembers its own tone controls, so switching Light/Max changes every row.
+    private static final float[] DEFAULT_LIFT = {1f, 1.5f, 2f, 2f};
+    private static final float[] DEFAULT_BASS_CUT = {-1f, -1.5f, -2.5f, -3f};
+    private final float[] presetLift = DEFAULT_LIFT.clone();
+    private final float[] presetBassCut = DEFAULT_BASS_CUT.clone();
+
     // Main compressor (applied per band, bass band gets extra squeeze).
     float compThr;        // dBFS, level above which gain is reduced
     float compRatio;      // N:1
@@ -43,10 +49,36 @@ final class Params {
         compMakeup = table[p][2];
     }
 
+    /** Stores the live tone values into the active preset slot. */
+    void captureTone() {
+        if (preset < 0 || preset >= PRESET_NAMES.length) return;
+        presetLift[preset] = lift;
+        presetBassCut[preset] = bassCut;
+    }
+
+    /** Switches preset and restores that preset's own voice boost and bass cut. */
+    void switchPreset(int p) {
+        if (p < 0 || p >= PRESET_NAMES.length) return;
+        captureTone();
+        applyPreset(p);
+        lift = presetLift[p];
+        bassCut = presetBassCut[p];
+    }
+
+    /** Fingerprint of the compressor state; when it changes the effect must be re-created. */
+    String compressionKey() {
+        return preset + ":" + compThr + ":" + compRatio + ":" + compMakeup + ":"
+                + compAttack + ":" + compRelease + ":" + bassThrOffset + ":" + bassRatioMult;
+    }
+
     static Params load(Context c) {
         SharedPreferences sp = prefs(c);
         Params p = new Params();
         p.applyPreset(sp.getInt("preset", 3));
+        for (int i = 0; i < PRESET_NAMES.length; i++) {
+            p.presetLift[i] = sp.getFloat("preset_lift_" + i, DEFAULT_LIFT[i]);
+            p.presetBassCut[i] = sp.getFloat("preset_bass_" + i, DEFAULT_BASS_CUT[i]);
+        }
         p.enabled = sp.getBoolean("enabled", true);
         p.compThr = sp.getFloat("comp_thr", p.compThr);
         p.compRatio = sp.getFloat("comp_ratio", p.compRatio);
@@ -55,15 +87,16 @@ final class Params {
         p.compRelease = sp.getFloat("comp_release", p.compRelease);
         p.bassThrOffset = sp.getFloat("bass_thr_offset", p.bassThrOffset);
         p.bassRatioMult = sp.getFloat("bass_ratio_mult", p.bassRatioMult);
-        p.lift = sp.getFloat("lift", p.lift);
-        p.bassCut = sp.getFloat("bass_cut", p.bassCut);
+        p.lift = sp.getFloat("lift", p.presetLift[p.preset]);
+        p.bassCut = sp.getFloat("bass_cut", p.presetBassCut[p.preset]);
         p.limThr = sp.getFloat("lim_thr", p.limThr);
         p.inputGain = sp.getFloat("input_gain", p.inputGain);
         return p;
     }
 
     void save(Context c) {
-        prefs(c).edit()
+        captureTone();
+        SharedPreferences.Editor ed = prefs(c).edit()
                 .putBoolean("enabled", enabled)
                 .putInt("preset", preset)
                 .putFloat("comp_thr", compThr)
@@ -76,8 +109,12 @@ final class Params {
                 .putFloat("lift", lift)
                 .putFloat("bass_cut", bassCut)
                 .putFloat("lim_thr", limThr)
-                .putFloat("input_gain", inputGain)
-                .apply();
+                .putFloat("input_gain", inputGain);
+        for (int i = 0; i < PRESET_NAMES.length; i++) {
+            ed.putFloat("preset_lift_" + i, presetLift[i]);
+            ed.putFloat("preset_bass_" + i, presetBassCut[i]);
+        }
+        ed.apply();
     }
 
     /** Sets a raw value by its pref key (used for remote tuning over adb). */

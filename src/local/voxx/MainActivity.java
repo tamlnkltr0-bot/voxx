@@ -350,7 +350,7 @@ public class MainActivity extends Activity {
         if (id == ID_PRESET) {
             int p = params.preset + dir;
             if (p < 0 || p >= Params.PRESET_NAMES.length) return;
-            params.applyPreset(p);
+            params.switchPreset(p);
         } else if (id == ID_LIFT) {
             float v = params.lift + 1.5f * dir;
             if (v < 0f || v > 9f) return;
@@ -534,18 +534,9 @@ public class MainActivity extends Activity {
     private void refreshLiveStatus() {
         boolean overlay = Settings.canDrawOverlays(this);
         boolean shortcut = isPanelShortcutEnabled();
-        String last = getSharedPreferences("panel_debug", MODE_PRIVATE)
-                .getString("last", null);
         liveStatus.setTextColor(overlay && shortcut ? GREEN : TEXT_DIM);
-        String text = "Overlay: " + (overlay ? "allowed" : "not allowed")
-                + "\nShortcut: " + (shortcut ? "on \u2014 hold BACK in any app" : "off")
-                + "\nLast shortcut event: " + (last == null ? "\u2014" : last);
-        if (!shortcut) {
-            String raw = Settings.Secure.getString(getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            text += "\nSystem accessibility list: " + (raw == null ? "null" : raw);
-        }
-        liveStatus.setText(text);
+        liveStatus.setText("Overlay: " + (overlay ? "allowed" : "not allowed")
+                + "\nShortcut: " + (shortcut ? "on \u2014 hold BACK in any app" : "off"));
     }
 
     /** True when the user has enabled the VOXX accessibility service. */
