@@ -105,6 +105,10 @@ public class VoxxService extends Service {
             syncAppGain();
             noteAudioApp(playingPackage);
             noteAudioApp(announcedPackage);
+            // An app can be the gain target from the foreground alone (no media session).
+            // Only record it while audio is actually playing, so opening a utility with
+            // nothing playing doesn't add it to the profile picker.
+            if (audio.isMusicActive()) noteAudioApp(profilePackage());
             handler.postDelayed(this, 1000);
         }
     };
