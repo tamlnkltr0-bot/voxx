@@ -27,8 +27,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Remote-friendly settings screen.
@@ -193,9 +196,6 @@ public class MainActivity extends Activity {
                 ? VoxxService.instance.params() : Params.load(this);
         profiles = VoxxService.instance != null
                 ? VoxxService.instance.profiles() : AppProfiles.load(this);
-        String playing = VoxxService.instance != null
-                ? VoxxService.instance.playingPackage() : null;
-        if (!selectionTouched && playing != null) selectedPackage = playing;
         VoxxService.send(this, null);
         refresh();
     }
@@ -399,6 +399,17 @@ public class MainActivity extends Activity {
 
     /** Launchable apps offered by the "Profile app" row, sorted by label. */
     private void loadProfileApps() {
+        // Only apps that have actually produced audio (plus the one playing or already
+        // selected) are useful targets; listing every installed app just adds clutter
+        // like remote-control utilities that never play anything.
+        Set<String> media = new HashSet<>(getSharedPreferences("app_history", MODE_PRIVATE)
+                .getStringSet("seen", Collections.emptySet()));
+        if (VoxxService.instance != null) {
+            String playing = VoxxService.instance.playingPackage();
+            if (playing != null) media.add(playing);
+        }
+        if (selectedPackage != null) media.add(selectedPackage);
+
         PackageManager pm = getPackageManager();
         List<String> found = new ArrayList<>();
         for (String category : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,
@@ -406,7 +417,9 @@ public class MainActivity extends Activity {
             Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(category);
             for (ResolveInfo ri : pm.queryIntentActivities(intent, 0)) {
                 String pkg = ri.activityInfo.packageName;
-                if (!getPackageName().equals(pkg) && !found.contains(pkg)) found.add(pkg);
+                if (!getPackageName().equals(pkg) && media.contains(pkg) && !found.contains(pkg)) {
+                    found.add(pkg);
+                }
             }
         }
         found.sort((a, b) -> appLabel(a).compareToIgnoreCase(appLabel(b)));
@@ -422,6 +435,13 @@ public class MainActivity extends Activity {
         bassVal.setText(params.bassCut == 0f ? "\u25c0  Off  \u25b6"
                 : String.format(Locale.US, "\u25c0  %.0f dB  \u25b6", params.bassCut));
         appProfilesVal.setText(profiles.enabled ? "On" : "Off");
+        String playing = VoxxService.instance != null
+                ? VoxxService.instance.playingPackage() : null;
+        // Follow whatever is playing until the user picks an app themselves.
+        if (!selectionTouched && playing != null && !playing.equals(selectedPackage)) {
+            selectedPackage = playing;
+            loadProfileApps();
+        }
         profileAppVal.setText("\u25c0  "
                 + (selectedPackage == null ? "Default (all apps)" : appLabel(selectedPackage))
                 + "  \u25b6");
