@@ -196,6 +196,7 @@ public class MainActivity extends Activity {
                 ? VoxxService.instance.params() : Params.load(this);
         profiles = VoxxService.instance != null
                 ? VoxxService.instance.profiles() : AppProfiles.load(this);
+        loadProfileApps(); // rebuild so apps used since the last visit appear
         VoxxService.send(this, null);
         refresh();
     }
