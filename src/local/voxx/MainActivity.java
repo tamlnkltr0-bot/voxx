@@ -444,7 +444,7 @@ public class MainActivity extends Activity {
             loadProfileApps();
         }
         profileAppVal.setText("\u25c0  "
-                + (selectedPackage == null ? "Default (all apps)" : appLabel(selectedPackage))
+                + (selectedPackage == null ? "All other apps" : appLabel(selectedPackage))
                 + "  \u25b6");
         appGainVal.setText(String.format(Locale.US, "\u25c0  %+.1f dB  \u25b6",
                 profiles.gainFor(selectedPackage)));
