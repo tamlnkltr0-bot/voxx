@@ -208,7 +208,7 @@ to attach the effect. It has no microphone or recording permission and can't cap
 
 ## Known limitations
 
-- **Tested on one device** (Google TV Streamer, Android 14). Other boxes should work if they
+- **Tested on one device** (Xiaomi mi box 3rd gen, Android 14). Other boxes should work if they
   allow global audio effects, but that isn't guaranteed.
 - It relies on attaching effects to the **global output mix**. Android has deprecated this, so a
   future system update could stop it working.
