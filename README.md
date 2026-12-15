@@ -131,6 +131,21 @@ adb install -r voxx.apk
 adb shell am start -n local.voxx/.MainActivity
 ```
 
+To let the TV settings toggle for the panel shortcut stick on Android 13+ (sideloaded apps
+are restricted), allow restricted settings once:
+
+```
+adb shell appops set local.voxx ACCESS_RESTRICTED_SETTINGS allow
+```
+
+Alternatively, enable the accessibility service directly. This replaces the list of enabled
+services, so only do it when VOXX is the only one you want enabled:
+
+```
+adb shell settings put secure enabled_accessibility_services local.voxx/.VoxxAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+```
+
 After it has been opened once, it runs as a foreground service and starts again after a reboot
 or app update. Both were tested on the Google TV Streamer.
 
@@ -188,6 +203,31 @@ Two action rows support this: **Enable App Detection** (usage access) and
 **Allow media access** (notification access). VOXX needs both to know which app
 owns the audio.
 
+### Live panel
+
+The live panel is a small floating card that sits over the app you are watching, so you can
+tune it by ear while the media keeps playing.
+
+1. In VOXX, choose **Display over other apps** and allow it (on Google TV: Settings → Apps →
+   Special app access → Display over other apps → VOXX).
+2. Choose **Enable panel shortcut** and turn on **VOXX panel shortcut** in the accessibility
+   settings.
+3. While watching something, hold **BACK** for about half a second. The panel opens on top of
+   the playing app, without leaving it.
+4. Use ◀ ▶ on a row to change it. **BACK** closes the panel.
+
+The panel follows the app that is producing audio and offers:
+
+| Row | What it does |
+|---|---|
+| App gain | -12 to +12 dB for the playing app, in 0.5 dB steps |
+| Evening strength | Light, Medium, Strong or Max, same as the main screen |
+| App volume profiles | On / Off, to compare with the per-app compensation disabled |
+
+While the panel is open it holds the remote's focus, so the media app's own controls won't
+respond until you close it with BACK. Short BACK presses work as usual when the panel is
+closed; the shortcut only fires after a hold.
+
 ## Troubleshooting
 
 | Problem | Try |
@@ -199,12 +239,20 @@ owns the audio.
 | Loud parts still too loud | Raise Evening strength to Max |
 | Everything is louder when it's on | Expected: makeup gain lifts quiet parts. Turn the TV down a notch once |
 | Stopped working after a restart or update | Open VOXX once; the status should say *Attached to global output* |
+| Panel shortcut turns itself off | Android 13+ blocks accessibility services for sideloaded apps. Allow restricted settings for VOXX (Settings → Apps → VOXX → ⋮ → Allow restricted settings), or enable the service over adb (see [Install with adb](#install-with-adb-for-developers)) |
+| Holding BACK doesn't open the panel | Check the **LIVE PANEL** status in VOXX: **Overlay** must be allowed and **Shortcut** on. Another accessibility service can also consume BACK |
+| Panel opens but the remote won't control the media app | Expected: the panel holds the remote's focus. Press BACK to close it |
 
 ## Privacy
 
 The app has **no internet permission**, so it can't send or receive anything. It stores only its
 own settings on the device. Its only audio permission is `MODIFY_AUDIO_SETTINGS`, which it needs
-to attach the effect. It has no microphone or recording permission and can't capture audio.
+to attach the effect. It has no microphone or recording permission and can't capture audio. The
+optional live panel uses the display-over-other-apps permission to draw its floating card, and
+the optional panel shortcut uses an accessibility service that only watches the BACK key.
+Nothing leaves the device. The
+optional live panel uses the display-over-other-apps permission to draw its floating card;
+nothing leaves the device.
 
 ## Known limitations
 

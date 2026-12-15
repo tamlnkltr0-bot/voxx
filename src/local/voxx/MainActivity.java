@@ -2,6 +2,7 @@ package local.voxx;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -10,6 +11,7 @@ import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,6 +21,7 @@ import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -60,7 +63,7 @@ public class MainActivity extends Activity {
     private AppProfiles profiles;
     private TextView powerVal, presetVal, liftVal, bassVal;
     private TextView appProfilesVal, appGainVal, profileAppVal;
-    private TextView status, setup, appDetect;
+    private TextView status, setup, appDetect, liveStatus;
     private final List<String> profileApps = new ArrayList<>();
     private String selectedPackage;   // null = the default profile
     private boolean selectionTouched;
@@ -127,6 +130,8 @@ public class MainActivity extends Activity {
                 () -> setup.setText(SetupCheck.run(this)));
         makeAction(settings, "Enable App Detection", this::openUsageAccess);
         makeAction(settings, "Allow media access", this::openNotificationAccess);
+        makeAction(settings, "Display over other apps", this::openOverlaySettings);
+        makeAction(settings, "Enable panel shortcut", this::openAccessibilitySettings);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
@@ -155,6 +160,13 @@ public class MainActivity extends Activity {
         appDetect.setTextColor(TEXT_DIM);
         appDetect.setLineSpacing(dp(4), 1f);
         info.addView(appDetect);
+
+        info.addView(sectionLabel("LIVE PANEL"));
+        liveStatus = new TextView(this);
+        liveStatus.setTextSize(14);
+        liveStatus.setTextColor(TEXT_DIM);
+        liveStatus.setLineSpacing(dp(4), 1f);
+        info.addView(liveStatus);
 
         // The card is centred when it fits; if the TV viewport is short, it scrolls so no row is
         // ever pushed off-screen (the D-pad scrolls the focused row into view).
@@ -451,6 +463,7 @@ public class MainActivity extends Activity {
         status.setText(VoxxService.instance != null
                 ? VoxxService.instance.status() : "Service starting\u2026");
         refreshAppDetection();
+        refreshLiveStatus();
         // Keep the panel live while the activity is in front; onPause drops the pending post.
         handler.postDelayed(this::refresh, 1000);
     }
@@ -475,6 +488,27 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Opens the system screen that grants the floating live panel permission. */
+    private void openOverlaySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Settings \u2192 Apps \u2192 Special app access \u2192 "
+                    + "Display over other apps", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Opens the accessibility screen where the long-BACK panel shortcut is enabled. */
+    private void openAccessibilitySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Accessibility settings not found on this device",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     /** Shows whether detection is permitted and which app is currently in front. */
     private void refreshAppDetection() {
         if (!VoxxService.hasUsageAccess(this)) {
@@ -494,6 +528,47 @@ public class MainActivity extends Activity {
         appDetect.setText("Foreground: " + (fg == null ? "\u2014" : appLabel(fg))
                 + "\nPlaying: " + playingText
                 + "\nEffect: " + (announced == null ? "global mix" : appLabel(announced)));
+    }
+
+    /** Shows whether the floating panel can be drawn and opened from a long BACK press. */
+    private void refreshLiveStatus() {
+        boolean overlay = Settings.canDrawOverlays(this);
+        boolean shortcut = isPanelShortcutEnabled();
+        String last = getSharedPreferences("panel_debug", MODE_PRIVATE)
+                .getString("last", null);
+        liveStatus.setTextColor(overlay && shortcut ? GREEN : TEXT_DIM);
+        String text = "Overlay: " + (overlay ? "allowed" : "not allowed")
+                + "\nShortcut: " + (shortcut ? "on \u2014 hold BACK in any app" : "off")
+                + "\nLast shortcut event: " + (last == null ? "\u2014" : last);
+        if (!shortcut) {
+            String raw = Settings.Secure.getString(getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            text += "\nSystem accessibility list: " + (raw == null ? "null" : raw);
+        }
+        liveStatus.setText(text);
+    }
+
+    /** True when the user has enabled the VOXX accessibility service. */
+    private boolean isPanelShortcutEnabled() {
+        AccessibilityManager am = getSystemService(AccessibilityManager.class);
+        if (am != null) {
+            for (android.accessibilityservice.AccessibilityServiceInfo info
+                    : am.getEnabledAccessibilityServiceList(
+                            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
+                ResolveInfo ri = info.getResolveInfo();
+                if (ri != null && ri.serviceInfo != null
+                        && getPackageName().equals(ri.serviceInfo.packageName)
+                        && VoxxAccessibilityService.class.getName().equals(ri.serviceInfo.name)) {
+                    return true;
+                }
+            }
+        }
+        String enabled = Settings.Secure.getString(getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (enabled == null) return false;
+        ComponentName me = new ComponentName(this, VoxxAccessibilityService.class);
+        return enabled.contains(me.flattenToString())
+                || enabled.contains(me.flattenToShortString());
     }
 
     private String appLabel(String pkg) {

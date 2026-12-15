@@ -63,6 +63,7 @@ public class VoxxService extends Service {
     private float appGain;    // per-app compensation currently applied to the DSP
     private float rampTarget; // where the ramp is heading
     private final Set<String> seenApps = new HashSet<>(); // apps that have produced audio
+    private OverlayPanel livePanel; // floating tuning panel, if open
 
     private final Runnable watchdog = new Runnable() {
         @Override
@@ -222,6 +223,7 @@ public class VoxxService extends Service {
             if (intent.hasExtra("session")) {
                 engine.start(params, intent.getIntExtra("session", 0));
             }
+            if (intent.getBooleanExtra("live_panel", false)) showLivePanel();
         }
         Log.i(DspEngine.TAG, "status: " + engine.status() + " | " + params);
         return START_STICKY;
@@ -325,8 +327,31 @@ public class VoxxService extends Service {
         return profiles;
     }
 
+    /** Opens (or reopens) the floating live tuning panel. */
+    void showLivePanel() {
+        if (livePanel == null) livePanel = new OverlayPanel(this);
+        livePanel.show();
+    }
+
+    /** True while the floating live panel is on screen. */
+    boolean isLivePanelShowing() {
+        return livePanel != null && livePanel.isShowing();
+    }
+
+    /** Re-applies the profile gain after the panel edits a profile. */
+    void onProfilesChanged() {
+        syncAppGain();
+    }
+
+    /** Applies an evening-strength preset from the panel without a service round-trip. */
+    void applyPresetLive(int p) {
+        params.applyPreset(p);
+        params.save(this);
+        engine.apply(params);
+    }
+
     /** Package whose profile is currently driving the gain: an announced player wins. */
-    private String profilePackage() {
+    String profilePackage() {
         return announcedPackage != null ? announcedPackage : effectivePackage();
     }
 
@@ -375,6 +400,7 @@ public class VoxxService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (livePanel != null) livePanel.hide();
         audio.unregisterAudioDeviceCallback(deviceCallback);
         unregisterReceiver(effectReceiver);
         engine.release();
