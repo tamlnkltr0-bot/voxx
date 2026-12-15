@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
@@ -25,6 +26,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -35,7 +38,7 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
     private static final int ID_POWER = 0, ID_PRESET = 1, ID_LIFT = 2, ID_BASS = 3,
-            ID_APP_PROFILES = 4, ID_APP_GAIN = 5;
+            ID_APP_PROFILES = 4, ID_APP_GAIN = 5, ID_PROFILE_APP = 6;
 
     // Palette
     private static final int BG_TOP = Color.rgb(10, 16, 29);
@@ -53,8 +56,11 @@ public class MainActivity extends Activity {
     private Params params;
     private AppProfiles profiles;
     private TextView powerVal, presetVal, liftVal, bassVal;
-    private TextView appProfilesVal, appGainVal;
+    private TextView appProfilesVal, appGainVal, profileAppVal;
     private TextView status, setup, appDetect;
+    private final List<String> profileApps = new ArrayList<>();
+    private String selectedPackage;   // null = the default profile
+    private boolean selectionTouched;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -104,7 +110,12 @@ public class MainActivity extends Activity {
         liftVal = makeSetting(settings, ID_LIFT, "Voice boost", true);
         bassVal = makeSetting(settings, ID_BASS, "Bass cut", true);
         appProfilesVal = makeSetting(settings, ID_APP_PROFILES, "App volume profiles", false);
+        profileAppVal = makeSetting(settings, ID_PROFILE_APP, "Profile app", true);
         appGainVal = makeSetting(settings, ID_APP_GAIN, "App gain", true);
+        loadProfileApps();
+        String savedApp = getSharedPreferences("dsp", MODE_PRIVATE)
+                .getString("profile_app", null);
+        if (savedApp != null) selectedPackage = savedApp.isEmpty() ? null : savedApp;
 
         settings.addView(divider(dp(4), dp(10)));
 
@@ -182,6 +193,9 @@ public class MainActivity extends Activity {
                 ? VoxxService.instance.params() : Params.load(this);
         profiles = VoxxService.instance != null
                 ? VoxxService.instance.profiles() : AppProfiles.load(this);
+        String playing = VoxxService.instance != null
+                ? VoxxService.instance.playingPackage() : null;
+        if (!selectionTouched && playing != null) selectedPackage = playing;
         VoxxService.send(this, null);
         refresh();
     }
@@ -336,11 +350,22 @@ public class MainActivity extends Activity {
             profiles.enabled = !profiles.enabled;
             pushProfiles();
             return;
+        } else if (id == ID_PROFILE_APP) {
+            selectionTouched = true;
+            int size = profileApps.size() + 1;
+            int i = selectedPackage == null
+                    ? 0 : Math.max(0, profileApps.indexOf(selectedPackage) + 1);
+            i = (i + dir + size) % size;
+            selectedPackage = i == 0 ? null : profileApps.get(i - 1);
+            getSharedPreferences("dsp", MODE_PRIVATE).edit()
+                    .putString("profile_app", selectedPackage == null ? "" : selectedPackage)
+                    .apply();
+            refresh();
+            return;
         } else if (id == ID_APP_GAIN) {
-            String pkg = currentApp();
-            float v = profiles.gainFor(pkg) + dir;
+            float v = profiles.gainFor(selectedPackage) + dir;
             if (v < AppProfiles.MIN_GAIN || v > AppProfiles.MAX_GAIN) return;
-            profiles.setGain(pkg, v);
+            profiles.setGain(selectedPackage, v);
             pushProfiles();
             return;
         }
@@ -372,8 +397,21 @@ public class MainActivity extends Activity {
         refresh();
     }
 
-    private String currentApp() {
-        return VoxxService.instance != null ? VoxxService.instance.effectivePackage() : null;
+    /** Launchable apps offered by the "Profile app" row, sorted by label. */
+    private void loadProfileApps() {
+        PackageManager pm = getPackageManager();
+        List<String> found = new ArrayList<>();
+        for (String category : new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,
+                Intent.CATEGORY_LAUNCHER}) {
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(category);
+            for (ResolveInfo ri : pm.queryIntentActivities(intent, 0)) {
+                String pkg = ri.activityInfo.packageName;
+                if (!getPackageName().equals(pkg) && !found.contains(pkg)) found.add(pkg);
+            }
+        }
+        found.sort((a, b) -> appLabel(a).compareToIgnoreCase(appLabel(b)));
+        profileApps.clear();
+        profileApps.addAll(found);
     }
 
     private void refresh() {
@@ -384,9 +422,11 @@ public class MainActivity extends Activity {
         bassVal.setText(params.bassCut == 0f ? "\u25c0  Off  \u25b6"
                 : String.format(Locale.US, "\u25c0  %.0f dB  \u25b6", params.bassCut));
         appProfilesVal.setText(profiles.enabled ? "On" : "Off");
-        String pkg = currentApp();
-        appGainVal.setText(String.format(Locale.US, "\u25c0  %+.1f dB%s  \u25b6",
-                profiles.gainFor(pkg), pkg == null ? " (default)" : ""));
+        profileAppVal.setText("\u25c0  "
+                + (selectedPackage == null ? "Default (all apps)" : appLabel(selectedPackage))
+                + "  \u25b6");
+        appGainVal.setText(String.format(Locale.US, "\u25c0  %+.1f dB  \u25b6",
+                profiles.gainFor(selectedPackage)));
         status.setText(VoxxService.instance != null
                 ? VoxxService.instance.status() : "Service starting\u2026");
         refreshAppDetection();
